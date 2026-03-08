@@ -11,7 +11,10 @@ from state.app_settings import AppSettings
 from app_factory import create_app
 from state import RuntimeConfig, build_initial_state, set_state_service_for_tests
 from app_handler import ServiceBundle
-from runtime_config.model_download_specs import DEFAULT_MODEL_DOWNLOAD_SPECS, DEFAULT_REQUIRED_MODEL_TYPES
+from runtime_config.model_download_specs import (
+    DEFAULT_MODEL_DOWNLOAD_SPECS,
+    DEFAULT_REQUIRED_MODEL_TYPES,
+)
 from tests.fakes.services import FakeServices
 
 CAMERA_MOTION_PROMPTS = {
@@ -76,6 +79,7 @@ def test_state(tmp_path: Path, fake_services: FakeServices):
         ltx_api_client=fake_services.ltx_api_client,
         zit_api_client=fake_services.zit_api_client,
         fast_video_pipeline_class=type(fake_services.fast_video_pipeline),
+        standard_video_pipeline_class=type(fake_services.standard_video_pipeline),
         image_generation_pipeline_class=type(fake_services.image_generation_pipeline),
         ic_lora_pipeline_class=type(fake_services.ic_lora_pipeline),
         a2v_pipeline_class=type(fake_services.a2v_pipeline),

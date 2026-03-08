@@ -14,7 +14,12 @@ from typing import TYPE_CHECKING
 
 from PIL import Image
 
-from api_types import GenerateVideoRequest, GenerateVideoResponse, ImageConditioningInput, VideoCameraMotion
+from api_types import (
+    GenerateVideoRequest,
+    GenerateVideoResponse,
+    ImageConditioningInput,
+    VideoCameraMotion,
+)
 from _routes._errors import HTTPError
 from handlers.base import StateHandlerBase
 from handlers.generation_handler import GenerationHandler
@@ -25,7 +30,7 @@ from server_utils.media_validation import (
     validate_audio_file,
     validate_image_file,
 )
-from services.interfaces import LTXAPIClient
+from services.interfaces import LTXAPIClient, VideoPipelineModelType
 from state.app_state_types import AppState
 from state.app_settings import should_video_generate_with_ltx_api
 
@@ -97,7 +102,17 @@ class VideoGenerationHandler(StateHandlerBase):
         if audio_path:
             return self._generate_a2v(req, duration, fps, audio_path=audio_path)
 
-        logger.info("Resolution %s - using fast pipeline", resolution)
+        num_steps = req.numSteps
+        use_standard = num_steps is not None
+        pipeline_type = "standard" if use_standard else "fast"
+        effective_steps = num_steps if use_standard else 8
+
+        logger.info(
+            "Resolution %s - using %s pipeline (%d steps)",
+            resolution,
+            pipeline_type,
+            effective_steps,
+        )
 
         RESOLUTION_MAP_16_9: dict[str, tuple[int, int]] = {
             "540p": (960, 544),
@@ -130,7 +145,7 @@ class VideoGenerationHandler(StateHandlerBase):
         seed = self._resolve_seed()
 
         try:
-            self._pipelines.load_gpu_pipeline("fast", should_warm=False)
+            self._pipelines.load_gpu_pipeline(pipeline_type, should_warm=False)
             self._generation.start_generation(generation_id)
 
             output_path = self.generate_video(
@@ -143,6 +158,8 @@ class VideoGenerationHandler(StateHandlerBase):
                 seed=seed,
                 camera_motion=req.cameraMotion,
                 negative_prompt=req.negativePrompt,
+                pipeline_type=pipeline_type,
+                num_inference_steps=effective_steps,
             )
 
             self._generation.complete_generation(output_path)
@@ -167,22 +184,37 @@ class VideoGenerationHandler(StateHandlerBase):
         seed: int,
         camera_motion: VideoCameraMotion,
         negative_prompt: str,
+        pipeline_type: VideoPipelineModelType = "fast",
+        num_inference_steps: int = 8,
     ) -> str:
         t_total_start = time.perf_counter()
         gen_mode = "i2v" if image is not None else "t2v"
-        logger.info("[%s] Generation started (model=fast, %dx%d, %d frames, %d fps)", gen_mode, width, height, num_frames, int(fps))
+        logger.info(
+            "[%s] Generation started (model=%s, %dx%d, %d frames, %d fps, %d steps)",
+            gen_mode,
+            pipeline_type,
+            width,
+            height,
+            num_frames,
+            int(fps),
+            num_inference_steps,
+        )
 
         if self._generation.is_generation_cancelled():
             raise RuntimeError("Generation was cancelled")
 
         if not self._config.model_path("checkpoint").exists():
-            raise RuntimeError("Models not downloaded. Please download the AI models first using the Model Status menu.")
+            raise RuntimeError(
+                "Models not downloaded. Please download the AI models first using the Model Status menu."
+            )
 
-        total_steps = 8
+        total_steps = num_inference_steps
 
         self._generation.update_progress("loading_model", 5, 0, total_steps)
         t_load_start = time.perf_counter()
-        pipeline_state = self._pipelines.load_gpu_pipeline("fast", should_warm=False)
+        pipeline_state = self._pipelines.load_gpu_pipeline(
+            pipeline_type, should_warm=False
+        )
         t_load_end = time.perf_counter()
         logger.info("[%s] Pipeline load: %.2fs", gen_mode, t_load_end - t_load_start)
 
@@ -193,9 +225,13 @@ class VideoGenerationHandler(StateHandlerBase):
         images: list[ImageConditioningInput] = []
         temp_image_path: str | None = None
         if image is not None:
-            temp_image_path = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
+            temp_image_path = tempfile.NamedTemporaryFile(
+                suffix=".png", delete=False
+            ).name
             image.save(temp_image_path)
-            images = [ImageConditioningInput(path=temp_image_path, frame_idx=0, strength=1.0)]
+            images = [
+                ImageConditioningInput(path=temp_image_path, frame_idx=0, strength=1.0)
+            ]
 
         output_path = self._make_output_path()
 
@@ -211,7 +247,12 @@ class VideoGenerationHandler(StateHandlerBase):
             t_text_start = time.perf_counter()
             self._text.prepare_text_encoding(enhanced_prompt, enhance_prompt=enhance)
             t_text_end = time.perf_counter()
-            logger.info("[%s] Text encoding (%s): %.2fs", gen_mode, encoding_method, t_text_end - t_text_start)
+            logger.info(
+                "[%s] Text encoding (%s): %.2fs",
+                gen_mode,
+                encoding_method,
+                t_text_end - t_text_start,
+            )
 
             self._generation.update_progress("inference", 15, 0, total_steps)
 
@@ -219,18 +260,39 @@ class VideoGenerationHandler(StateHandlerBase):
             width = round(width / 64) * 64
 
             t_inference_start = time.perf_counter()
-            pipeline_state.pipeline.generate(
-                prompt=enhanced_prompt,
-                seed=seed,
-                height=height,
-                width=width,
-                num_frames=num_frames,
-                frame_rate=fps,
-                images=images,
-                output_path=str(output_path),
-            )
+            if pipeline_type == "standard":
+                neg = (
+                    negative_prompt
+                    if negative_prompt
+                    else self._default_negative_prompt
+                )
+                pipeline_state.pipeline.generate(  # pyright: ignore[reportAttributeAccessIssue, reportCallIssue, reportArgumentType]
+                    prompt=enhanced_prompt,
+                    negative_prompt=neg,  # pyright: ignore[reportCallIssue]
+                    seed=seed,
+                    height=height,
+                    width=width,
+                    num_frames=num_frames,
+                    frame_rate=fps,
+                    num_inference_steps=num_inference_steps,  # pyright: ignore[reportCallIssue]
+                    images=images,
+                    output_path=str(output_path),
+                )
+            else:
+                pipeline_state.pipeline.generate(  # pyright: ignore[reportCallIssue]
+                    prompt=enhanced_prompt,
+                    seed=seed,
+                    height=height,
+                    width=width,
+                    num_frames=num_frames,
+                    frame_rate=fps,
+                    images=images,
+                    output_path=str(output_path),
+                )
             t_inference_end = time.perf_counter()
-            logger.info("[%s] Inference: %.2fs", gen_mode, t_inference_end - t_inference_start)
+            logger.info(
+                "[%s] Inference: %.2fs", gen_mode, t_inference_end - t_inference_start
+            )
 
             if self._generation.is_generation_cancelled():
                 if output_path.exists():
@@ -238,9 +300,14 @@ class VideoGenerationHandler(StateHandlerBase):
                 raise RuntimeError("Generation was cancelled")
 
             t_total_end = time.perf_counter()
-            logger.info("[%s] Total generation: %.2fs (load=%.2fs, text=%.2fs, inference=%.2fs)",
-                        gen_mode, t_total_end - t_total_start,
-                        t_load_end - t_load_start, t_text_end - t_text_start, t_inference_end - t_inference_start)
+            logger.info(
+                "[%s] Total generation: %.2fs (load=%.2fs, text=%.2fs, inference=%.2fs)",
+                gen_mode,
+                t_total_end - t_total_start,
+                t_load_end - t_load_start,
+                t_text_end - t_text_start,
+                t_inference_end - t_inference_start,
+            )
 
             self._generation.update_progress("complete", 100, total_steps, total_steps)
             return str(output_path)
@@ -253,7 +320,10 @@ class VideoGenerationHandler(StateHandlerBase):
         self, req: GenerateVideoRequest, duration: int, fps: int, *, audio_path: str
     ) -> GenerateVideoResponse:
         if req.model != "pro":
-            logger.warning("A2V local requested with model=%s; A2V always uses pro pipeline", req.model)
+            logger.warning(
+                "A2V local requested with model=%s; A2V always uses pro pipeline",
+                req.model,
+            )
         validated_audio_path = validate_audio_file(audio_path)
         audio_path_str = str(validated_audio_path)
 
@@ -280,14 +350,26 @@ class VideoGenerationHandler(StateHandlerBase):
             a2v_state = self._pipelines.load_a2v_pipeline()
             self._generation.start_generation(generation_id)
 
-            enhanced_prompt = req.prompt + self._camera_motion_prompts.get(req.cameraMotion, "")
-            neg = req.negativePrompt if req.negativePrompt else self._default_negative_prompt
+            enhanced_prompt = req.prompt + self._camera_motion_prompts.get(
+                req.cameraMotion, ""
+            )
+            neg = (
+                req.negativePrompt
+                if req.negativePrompt
+                else self._default_negative_prompt
+            )
 
             images: list[ImageConditioningInput] = []
             if image is not None:
-                temp_image_path = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
+                temp_image_path = tempfile.NamedTemporaryFile(
+                    suffix=".png", delete=False
+                ).name
                 image.save(temp_image_path)
-                images = [ImageConditioningInput(path=temp_image_path, frame_idx=0, strength=1.0)]
+                images = [
+                    ImageConditioningInput(
+                        path=temp_image_path, frame_idx=0, strength=1.0
+                    )
+                ]
 
             output_path = self._make_output_path()
 
@@ -302,7 +384,9 @@ class VideoGenerationHandler(StateHandlerBase):
 
             self._generation.update_progress("loading_model", 5, 0, total_steps)
             self._generation.update_progress("encoding_text", 10, 0, total_steps)
-            self._text.prepare_text_encoding(enhanced_prompt, enhance_prompt=a2v_enhance)
+            self._text.prepare_text_encoding(
+                enhanced_prompt, enhance_prompt=a2v_enhance
+            )
             self._generation.update_progress("inference", 15, 0, total_steps)
 
             a2v_state.pipeline.generate(
@@ -379,7 +463,10 @@ class VideoGenerationHandler(StateHandlerBase):
 
     def _make_output_path(self) -> Path:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        return self._outputs_dir / f"ltx2_video_{timestamp}_{self._make_generation_id()}.mp4"
+        return (
+            self._outputs_dir
+            / f"ltx2_video_{timestamp}_{self._make_generation_id()}.mp4"
+        )
 
     def _generate_forced_api(self, req: GenerateVideoRequest) -> GenerateVideoResponse:
         if self._generation.is_generation_running():
@@ -397,7 +484,9 @@ class VideoGenerationHandler(StateHandlerBase):
             self._generation.update_progress("validating_request", 5, None, None)
 
             api_key = self.state.app_settings.ltx_api_key.strip()
-            logger.info("Forced API generation route selected (key_present=%s)", bool(api_key))
+            logger.info(
+                "Forced API generation route selected (key_present=%s)", bool(api_key)
+            )
             if not api_key:
                 raise HTTPError(400, "PRO_API_KEY_REQUIRED")
 
@@ -424,10 +513,17 @@ class VideoGenerationHandler(StateHandlerBase):
 
             if has_input_audio:
                 if requested_model != "pro":
-                    logger.warning("A2V requested with model=%s; overriding to 'pro'", requested_model)
+                    logger.warning(
+                        "A2V requested with model=%s; overriding to 'pro'",
+                        requested_model,
+                    )
                 api_model_id = FORCED_API_MODEL_MAP["pro"]
                 if api_resolution != A2V_FORCED_API_RESOLUTION:
-                    logger.warning("A2V requested with resolution=%s; overriding to '%s'", api_resolution, A2V_FORCED_API_RESOLUTION)
+                    logger.warning(
+                        "A2V requested with resolution=%s; overriding to '%s'",
+                        api_resolution,
+                        A2V_FORCED_API_RESOLUTION,
+                    )
                 api_resolution = A2V_FORCED_API_RESOLUTION
                 validated_audio_path = validate_audio_file(audio_path)
                 validated_image_path: Path | None = None
@@ -459,11 +555,17 @@ class VideoGenerationHandler(StateHandlerBase):
             elif has_input_image:
                 validated_image_path = validate_image_file(image_path)
 
-                duration = self._parse_forced_numeric_field(req.duration, "INVALID_FORCED_API_DURATION")
-                fps = self._parse_forced_numeric_field(req.fps, "INVALID_FORCED_API_FPS")
+                duration = self._parse_forced_numeric_field(
+                    req.duration, "INVALID_FORCED_API_DURATION"
+                )
+                fps = self._parse_forced_numeric_field(
+                    req.fps, "INVALID_FORCED_API_FPS"
+                )
                 if fps not in FORCED_API_ALLOWED_FPS:
                     raise HTTPError(400, "INVALID_FORCED_API_FPS")
-                if duration not in _get_allowed_durations(api_model_id, resolution_label, fps):
+                if duration not in _get_allowed_durations(
+                    api_model_id, resolution_label, fps
+                ):
                     raise HTTPError(400, "INVALID_FORCED_API_DURATION")
 
                 generate_audio = self._parse_audio_flag(req.audio)
@@ -486,11 +588,17 @@ class VideoGenerationHandler(StateHandlerBase):
                 )
                 self._generation.update_progress("downloading_output", 85, None, None)
             else:
-                duration = self._parse_forced_numeric_field(req.duration, "INVALID_FORCED_API_DURATION")
-                fps = self._parse_forced_numeric_field(req.fps, "INVALID_FORCED_API_FPS")
+                duration = self._parse_forced_numeric_field(
+                    req.duration, "INVALID_FORCED_API_DURATION"
+                )
+                fps = self._parse_forced_numeric_field(
+                    req.fps, "INVALID_FORCED_API_FPS"
+                )
                 if fps not in FORCED_API_ALLOWED_FPS:
                     raise HTTPError(400, "INVALID_FORCED_API_FPS")
-                if duration not in _get_allowed_durations(api_model_id, resolution_label, fps):
+                if duration not in _get_allowed_durations(
+                    api_model_id, resolution_label, fps
+                ):
                     raise HTTPError(400, "INVALID_FORCED_API_DURATION")
 
                 generate_audio = self._parse_audio_flag(req.audio)

@@ -9,7 +9,11 @@ from typing import Any, ClassVar
 
 from PIL import Image
 from api_types import ImageConditioningInput, VideoCameraMotion
-from services.interfaces import IcLoraDownloadPayload, IcLoraModelPayload, VideoInfoPayload
+from services.interfaces import (
+    IcLoraDownloadPayload,
+    IcLoraModelPayload,
+    VideoInfoPayload,
+)
 from services.ltx_api_client.ltx_api_client import LTXRetakeResult
 from tests.fakes.fake_gpu_info import FakeGpuInfo
 
@@ -127,7 +131,9 @@ class FakeLTXAPIClient:
         self.text_to_video_result = b"fake-ltx-api-t2v-video"
         self.image_to_video_result = b"fake-ltx-api-i2v-video"
         self.audio_to_video_result = b"fake-ltx-api-a2v-video"
-        self.retake_result = LTXRetakeResult(video_bytes=b"fake-ltx-api-retake-video", result_payload=None)
+        self.retake_result = LTXRetakeResult(
+            video_bytes=b"fake-ltx-api-retake-video", result_payload=None
+        )
         self.upload_file_results: dict[str, str] = {}
 
     def upload_file(
@@ -309,7 +315,15 @@ class FakeModelDownloader:
         on_progress: Callable[[int, int], None] | None = None,
     ) -> Path:
         self._raise_if_needed()
-        self.calls.append({"kind": "file", "repo_id": repo_id, "filename": filename, "local_dir": local_dir, "on_progress": on_progress})
+        self.calls.append(
+            {
+                "kind": "file",
+                "repo_id": repo_id,
+                "filename": filename,
+                "local_dir": local_dir,
+                "on_progress": on_progress,
+            }
+        )
 
         if on_progress is not None:
             on_progress(512, 1024)
@@ -366,7 +380,9 @@ class FakeCapture:
         height: int = 64,
         opened: bool = True,
     ) -> None:
-        self.frames = list(frames) if frames is not None else ["frame-0", "frame-1", "frame-2"]
+        self.frames = (
+            list(frames) if frames is not None else ["frame-0", "frame-1", "frame-2"]
+        )
         self.fps = fps
         self.width = width
         self.height = height
@@ -433,7 +449,9 @@ class FakeVideoProcessor:
     def encode_frame_jpeg(self, frame: Any, quality: int = 85) -> bytes:  # noqa: ARG002
         return f"jpeg:{frame}".encode("utf-8")
 
-    def create_writer(self, path: str, fourcc: str, fps: float, size: tuple[int, int]) -> FakeWriter:  # noqa: ARG002
+    def create_writer(
+        self, path: str, fourcc: str, fps: float, size: tuple[int, int]
+    ) -> FakeWriter:  # noqa: ARG002
         writer = FakeWriter(path)
         self.writers.append(writer)
         return writer
@@ -592,6 +610,55 @@ class FakeIcLoraPipeline:
         output_path.write_bytes(b"fake-ic-lora-video")
 
 
+class FakeStandardVideoPipeline(_FakeVideoPipelineBase):
+    pipeline_kind = "standard"
+    _singleton: ClassVar["FakeStandardVideoPipeline | None"] = None
+
+    @classmethod
+    def bind_singleton(cls, pipeline: "FakeStandardVideoPipeline") -> None:
+        cls._singleton = pipeline
+
+    @staticmethod
+    def create(
+        checkpoint_path: str,
+        gemma_root: str | None,
+        device: str | object,
+    ) -> "FakeStandardVideoPipeline":
+        del checkpoint_path, gemma_root, device
+        pipeline = FakeStandardVideoPipeline._singleton
+        if pipeline is None:
+            raise RuntimeError("FakeStandardVideoPipeline singleton is not bound")
+        return pipeline
+
+    def generate(
+        self,
+        prompt: str,
+        negative_prompt: str,
+        seed: int,
+        height: int,
+        width: int,
+        num_frames: int,
+        frame_rate: float,
+        num_inference_steps: int,
+        images: list[ImageConditioningInput],
+        output_path: str,
+    ) -> None:
+        self._record_generate(
+            {
+                "prompt": prompt,
+                "negative_prompt": negative_prompt,
+                "seed": seed,
+                "height": height,
+                "width": width,
+                "num_frames": num_frames,
+                "frame_rate": frame_rate,
+                "num_inference_steps": num_inference_steps,
+                "images": images,
+                "output_path": output_path,
+            }
+        )
+
+
 class FakeA2VPipeline:
     _singleton: ClassVar["FakeA2VPipeline | None"] = None
 
@@ -701,7 +768,9 @@ class FakeIcLoraModelDownloader:
 
         filename = self._MODEL_FILES.get(model_name)
         if filename is None:
-            raise ValueError(f"Unknown model: {model_name}. Must be one of: {list(self._MODEL_FILES)}")
+            raise ValueError(
+                f"Unknown model: {model_name}. Must be one of: {list(self._MODEL_FILES)}"
+            )
 
         destination = directory / filename
         if destination.exists() and destination.stat().st_size > 1_000_000:
@@ -729,7 +798,9 @@ class FakeTextEncoder:
     def install_patches(self, state_getter) -> None:  # noqa: ARG002
         self.install_calls += 1
 
-    def encode_via_api(self, prompt: str, api_key: str, checkpoint_path: str, enhance_prompt: bool) -> Any | None:
+    def encode_via_api(
+        self, prompt: str, api_key: str, checkpoint_path: str, enhance_prompt: bool
+    ) -> Any | None:
         self.encode_calls.append(
             {
                 "prompt": prompt,
@@ -754,15 +825,25 @@ class FakeServices:
     task_runner: FakeTaskRunner = field(default_factory=FakeTaskRunner)
     ltx_api_client: FakeLTXAPIClient = field(default_factory=FakeLTXAPIClient)
     zit_api_client: FakeZitAPIClient = field(default_factory=FakeZitAPIClient)
-    fast_video_pipeline: FakeFastVideoPipeline = field(default_factory=FakeFastVideoPipeline)
-    image_generation_pipeline: FakeImageGenerationPipeline = field(default_factory=FakeImageGenerationPipeline)
+    fast_video_pipeline: FakeFastVideoPipeline = field(
+        default_factory=FakeFastVideoPipeline
+    )
+    standard_video_pipeline: FakeStandardVideoPipeline = field(
+        default_factory=FakeStandardVideoPipeline
+    )
+    image_generation_pipeline: FakeImageGenerationPipeline = field(
+        default_factory=FakeImageGenerationPipeline
+    )
     ic_lora_pipeline: FakeIcLoraPipeline = field(default_factory=FakeIcLoraPipeline)
     a2v_pipeline: FakeA2VPipeline = field(default_factory=FakeA2VPipeline)
     retake_pipeline: FakeRetakePipeline = field(default_factory=FakeRetakePipeline)
-    ic_lora_model_downloader: FakeIcLoraModelDownloader = field(default_factory=FakeIcLoraModelDownloader)
+    ic_lora_model_downloader: FakeIcLoraModelDownloader = field(
+        default_factory=FakeIcLoraModelDownloader
+    )
 
     def __post_init__(self) -> None:
         FakeFastVideoPipeline.bind_singleton(self.fast_video_pipeline)
+        FakeStandardVideoPipeline.bind_singleton(self.standard_video_pipeline)
         FakeImageGenerationPipeline.bind_singleton(self.image_generation_pipeline)
         FakeIcLoraPipeline.bind_singleton(self.ic_lora_pipeline)
         FakeA2VPipeline.bind_singleton(self.a2v_pipeline)

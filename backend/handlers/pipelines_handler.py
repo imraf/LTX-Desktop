@@ -18,6 +18,7 @@ from services.interfaces import (
     GpuCleaner,
     IcLoraPipeline,
     RetakePipeline,
+    StandardVideoPipeline,
     VideoPipelineModelType,
 )
 from services.services_utils import device_supports_fp8, get_device_type
@@ -47,6 +48,7 @@ class PipelinesHandler(StateHandlerBase):
         text_handler: TextHandler,
         gpu_cleaner: GpuCleaner,
         fast_video_pipeline_class: type[FastVideoPipeline],
+        standard_video_pipeline_class: type[StandardVideoPipeline],
         image_generation_pipeline_class: type[ImageGenerationPipeline],
         ic_lora_pipeline_class: type[IcLoraPipeline],
         a2v_pipeline_class: type[A2VPipeline],
@@ -59,6 +61,7 @@ class PipelinesHandler(StateHandlerBase):
         self._text_handler = text_handler
         self._gpu_cleaner = gpu_cleaner
         self._fast_video_pipeline_class = fast_video_pipeline_class
+        self._standard_video_pipeline_class = standard_video_pipeline_class
         self._image_generation_pipeline_class = image_generation_pipeline_class
         self._ic_lora_pipeline_class = ic_lora_pipeline_class
         self._a2v_pipeline_class = a2v_pipeline_class
@@ -85,7 +88,12 @@ class PipelinesHandler(StateHandlerBase):
     def _assert_invariants(self) -> None:
         gpu_is_zit = False
         match self.state.gpu_slot:
-            case GpuSlot(active_pipeline=VideoPipelineState() | ICLoraState() | A2VPipelineState() | RetakePipelineState()):
+            case GpuSlot(
+                active_pipeline=VideoPipelineState()
+                | ICLoraState()
+                | A2VPipelineState()
+                | RetakePipelineState()
+            ):
                 gpu_is_zit = False
             case GpuSlot():
                 gpu_is_zit = True
@@ -93,7 +101,9 @@ class PipelinesHandler(StateHandlerBase):
                 gpu_is_zit = False
 
         if gpu_is_zit and self.state.cpu_slot is not None:
-            raise RuntimeError("Invariant violation: ZIT cannot be in both GPU and CPU slots")
+            raise RuntimeError(
+                "Invariant violation: ZIT cannot be in both GPU and CPU slots"
+            )
 
     def _install_text_patches_if_needed(self) -> None:
         te = self.state.text_encoder
@@ -107,7 +117,10 @@ class PipelinesHandler(StateHandlerBase):
         if state.is_compiled:
             return state
         if self._runtime_device == "mps":
-            logger.info("Skipping torch.compile() for %s - not supported on MPS", state.pipeline.pipeline_kind)
+            logger.info(
+                "Skipping torch.compile() for %s - not supported on MPS",
+                state.pipeline.pipeline_kind,
+            )
             return state
 
         try:
@@ -117,18 +130,26 @@ class PipelinesHandler(StateHandlerBase):
             logger.warning("Failed to compile transformer: %s", exc, exc_info=True)
         return state
 
-    def _create_video_pipeline(self, model_type: VideoPipelineModelType) -> VideoPipelineState:
+    def _create_video_pipeline(
+        self, model_type: VideoPipelineModelType
+    ) -> VideoPipelineState:
         gemma_root = self._text_handler.resolve_gemma_root()
-
         checkpoint_path = str(self._config.model_path("checkpoint"))
-        upsampler_path = str(self._config.model_path("upsampler"))
 
-        pipeline = self._fast_video_pipeline_class.create(
-            checkpoint_path,
-            gemma_root,
-            upsampler_path,
-            self._device,
-        )
+        if model_type == "standard":
+            pipeline = self._standard_video_pipeline_class.create(
+                checkpoint_path,
+                gemma_root,
+                self._device,
+            )
+        else:
+            upsampler_path = str(self._config.model_path("upsampler"))
+            pipeline = self._fast_video_pipeline_class.create(
+                checkpoint_path,
+                gemma_root,
+                upsampler_path,
+                self._device,
+            )
 
         state = VideoPipelineState(
             pipeline=pipeline,
@@ -152,7 +173,15 @@ class PipelinesHandler(StateHandlerBase):
                 return
 
             active = self.state.gpu_slot.active_pipeline
-            if isinstance(active, (VideoPipelineState, ICLoraState, A2VPipelineState, RetakePipelineState)):
+            if isinstance(
+                active,
+                (
+                    VideoPipelineState,
+                    ICLoraState,
+                    A2VPipelineState,
+                    RetakePipelineState,
+                ),
+            ):
                 return
 
             generation = self.state.gpu_slot.generation
@@ -174,7 +203,15 @@ class PipelinesHandler(StateHandlerBase):
         with self._lock:
             if self.state.gpu_slot is not None:
                 active = self.state.gpu_slot.active_pipeline
-                if not isinstance(active, (VideoPipelineState, ICLoraState, A2VPipelineState, RetakePipelineState)):
+                if not isinstance(
+                    active,
+                    (
+                        VideoPipelineState,
+                        ICLoraState,
+                        A2VPipelineState,
+                        RetakePipelineState,
+                    ),
+                ):
                     return active
                 self._ensure_no_running_generation()
 
@@ -191,8 +228,12 @@ class PipelinesHandler(StateHandlerBase):
         if zit_service is None:
             zit_path = self._config.model_path("zit")
             if not (zit_path.exists() and any(zit_path.iterdir())):
-                raise RuntimeError("Z-Image-Turbo model not downloaded. Please download the AI models first using the Model Status menu.")
-            zit_service = self._image_generation_pipeline_class.create(str(zit_path), self._runtime_device)
+                raise RuntimeError(
+                    "Z-Image-Turbo model not downloaded. Please download the AI models first using the Model Status menu."
+                )
+            zit_service = self._image_generation_pipeline_class.create(
+                str(zit_path), self._runtime_device
+            )
         else:
             zit_service.to(self._runtime_device)
 
@@ -214,7 +255,9 @@ class PipelinesHandler(StateHandlerBase):
 
         zit_path = self._config.model_path("zit")
         if not (zit_path.exists() and any(zit_path.iterdir())):
-            raise RuntimeError("Z-Image-Turbo model not downloaded. Please download the AI models first using the Model Status menu.")
+            raise RuntimeError(
+                "Z-Image-Turbo model not downloaded. Please download the AI models first using the Model Status menu."
+            )
 
         zit_service = self._image_generation_pipeline_class.create(str(zit_path), None)
         with self._lock:
@@ -234,7 +277,15 @@ class PipelinesHandler(StateHandlerBase):
                 return
 
             active = self.state.gpu_slot.active_pipeline
-            if isinstance(active, (VideoPipelineState, ICLoraState, A2VPipelineState, RetakePipelineState)):
+            if isinstance(
+                active,
+                (
+                    VideoPipelineState,
+                    ICLoraState,
+                    A2VPipelineState,
+                    RetakePipelineState,
+                ),
+            ):
                 self.state.gpu_slot = None
                 self._assert_invariants()
                 should_cleanup = True
@@ -246,14 +297,18 @@ class PipelinesHandler(StateHandlerBase):
         elif should_cleanup:
             self._gpu_cleaner.cleanup()
 
-    def load_gpu_pipeline(self, model_type: VideoPipelineModelType, should_warm: bool = False) -> VideoPipelineState:
+    def load_gpu_pipeline(
+        self, model_type: VideoPipelineModelType, should_warm: bool = False
+    ) -> VideoPipelineState:
         self._install_text_patches_if_needed()
 
         state: VideoPipelineState | None = None
         with self._lock:
             if self._pipeline_matches_model_type(model_type):
                 match self.state.gpu_slot:
-                    case GpuSlot(active_pipeline=VideoPipelineState() as existing_state):
+                    case GpuSlot(
+                        active_pipeline=VideoPipelineState() as existing_state
+                    ):
                         state = existing_state
                     case _:
                         pass
@@ -281,7 +336,9 @@ class PipelinesHandler(StateHandlerBase):
 
         with self._lock:
             match self.state.gpu_slot:
-                case GpuSlot(active_pipeline=ICLoraState(lora_path=current_path) as state) if current_path == lora_path:
+                case GpuSlot(
+                    active_pipeline=ICLoraState(lora_path=current_path) as state
+                ) if current_path == lora_path:
                     return state
                 case _:
                     pass
@@ -335,7 +392,9 @@ class PipelinesHandler(StateHandlerBase):
         with self._lock:
             match self.state.gpu_slot:
                 case GpuSlot(
-                    active_pipeline=RetakePipelineState(distilled=current_distilled, quantized=current_quantized) as state
+                    active_pipeline=RetakePipelineState(
+                        distilled=current_distilled, quantized=current_quantized
+                    ) as state
                 ) if current_distilled == distilled and current_quantized == quantized:
                     return state
                 case _:
@@ -353,7 +412,9 @@ class PipelinesHandler(StateHandlerBase):
             loras=[],
             quantization=quantization,
         )
-        state = RetakePipelineState(pipeline=pipeline, distilled=distilled, quantized=quantized)
+        state = RetakePipelineState(
+            pipeline=pipeline, distilled=distilled, quantized=quantized
+        )
 
         with self._lock:
             self.state.gpu_slot = GpuSlot(active_pipeline=state, generation=None)

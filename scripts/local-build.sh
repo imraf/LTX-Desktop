@@ -101,8 +101,11 @@ if [ "$SKIP_PYTHON" = false ]; then
     echo "  Python environment already exists. Use --clean to rebuild."
   else
     case "$PLATFORM" in
-      mac|linux)
+      mac)
         bash "$SCRIPT_DIR/prepare-python.sh"
+        ;;
+      linux)
+        bash "$SCRIPT_DIR/prepare-python-linux.sh"
         ;;
       win)
         powershell.exe -ExecutionPolicy Bypass -File "$SCRIPT_DIR/prepare-python.ps1"

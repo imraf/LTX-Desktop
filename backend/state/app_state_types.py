@@ -15,6 +15,7 @@ if TYPE_CHECKING:
         ImageGenerationPipeline,
         IcLoraPipeline,
         RetakePipeline,
+        StandardVideoPipeline,
         TextEncoder,
     )
     import torch
@@ -72,8 +73,7 @@ class TextEncodingResult:
 
 
 class CachedTextEncoder(Protocol):
-    def to(self, device: torch.device) -> "CachedTextEncoder":
-        ...
+    def to(self, device: torch.device) -> "CachedTextEncoder": ...
 
 
 def _new_prompt_cache() -> dict[tuple[str, bool], TextEncodingResult]:
@@ -83,7 +83,9 @@ def _new_prompt_cache() -> dict[tuple[str, bool], TextEncodingResult]:
 @dataclass
 class TextEncoderState:
     service: TextEncoder
-    prompt_cache: dict[tuple[str, bool], TextEncodingResult] = field(default_factory=_new_prompt_cache)
+    prompt_cache: dict[tuple[str, bool], TextEncodingResult] = field(
+        default_factory=_new_prompt_cache
+    )
     api_embeddings: TextEncodingResult | None = None
     cached_encoder: CachedTextEncoder | None = None
 
@@ -101,7 +103,7 @@ class VideoPipelineWarmth(Enum):
 
 @dataclass
 class VideoPipelineState:
-    pipeline: FastVideoPipeline
+    pipeline: FastVideoPipeline | StandardVideoPipeline
     warmth: VideoPipelineWarmth
     is_compiled: bool
 
@@ -160,7 +162,9 @@ class GenerationCancelled:
     id: str
 
 
-GenerationState = GenerationRunning | GenerationComplete | GenerationError | GenerationCancelled
+GenerationState = (
+    GenerationRunning | GenerationComplete | GenerationError | GenerationCancelled
+)
 
 
 # ============================================================
@@ -170,7 +174,13 @@ GenerationState = GenerationRunning | GenerationComplete | GenerationError | Gen
 
 @dataclass
 class GpuSlot:
-    active_pipeline: VideoPipelineState | ICLoraState | A2VPipelineState | RetakePipelineState | ImageGenerationPipeline
+    active_pipeline: (
+        VideoPipelineState
+        | ICLoraState
+        | A2VPipelineState
+        | RetakePipelineState
+        | ImageGenerationPipeline
+    )
     generation: GenerationState | None
 
 
@@ -184,6 +194,7 @@ class CpuSlot:
 # ============================================================
 
 # Internal warmup lifecycle markers consumed by AppHandler.default_warmup().
+
 
 @dataclass
 class StartupPending:
@@ -229,6 +240,9 @@ class AppState:
     def is_downloading(self) -> bool:
         match self.downloading_session:
             case dict() as files:
-                return any(isinstance(download_state, FileDownloadRunning) for download_state in files.values())
+                return any(
+                    isinstance(download_state, FileDownloadRunning)
+                    for download_state in files.values()
+                )
             case _:
                 return False

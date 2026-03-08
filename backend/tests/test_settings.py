@@ -53,7 +53,9 @@ class TestPostSettings:
         assert test_state.state.app_settings.use_torch_compile is True
 
     def test_update_multiple_fields(self, client, test_state):
-        r = client.post("/api/settings", json={"useTorchCompile": True, "loadOnStartup": True})
+        r = client.post(
+            "/api/settings", json={"useTorchCompile": True, "loadOnStartup": True}
+        )
         assert r.status_code == 200
         assert test_state.state.app_settings.use_torch_compile is True
         assert test_state.state.app_settings.load_on_startup is True
@@ -64,7 +66,9 @@ class TestPostSettings:
         assert test_state.state.app_settings.fast_model.use_upscaler is False
 
     def test_update_pro_model(self, client, test_state):
-        r = client.post("/api/settings", json={"proModel": {"steps": 30, "useUpscaler": False}})
+        r = client.post(
+            "/api/settings", json={"proModel": {"steps": 30, "useUpscaler": False}}
+        )
         assert r.status_code == 200
         assert test_state.state.app_settings.pro_model.steps == 30
         assert test_state.state.app_settings.pro_model.use_upscaler is False
@@ -116,9 +120,13 @@ class TestPostSettings:
         assert test_state.state.app_settings.fal_api_key == "fal-key-123"
 
     def test_update_user_prefers_api_video_generations(self, client, test_state):
-        r = client.post("/api/settings", json={"userPrefersLtxApiVideoGenerations": True})
+        r = client.post(
+            "/api/settings", json={"userPrefersLtxApiVideoGenerations": True}
+        )
         assert r.status_code == 200
-        assert test_state.state.app_settings.user_prefers_ltx_api_video_generations is True
+        assert (
+            test_state.state.app_settings.user_prefers_ltx_api_video_generations is True
+        )
 
     def test_empty_string_does_not_erase_key(self, client, test_state):
         test_state.state.app_settings.ltx_api_key = "real-key"
@@ -153,13 +161,20 @@ class TestSettingsPersistence:
             ltx_api_client=fake_services.ltx_api_client,
             zit_api_client=fake_services.zit_api_client,
             fast_video_pipeline_class=type(fake_services.fast_video_pipeline),
-            image_generation_pipeline_class=type(fake_services.image_generation_pipeline),
+            standard_video_pipeline_class=type(fake_services.standard_video_pipeline),
+            image_generation_pipeline_class=type(
+                fake_services.image_generation_pipeline
+            ),
             ic_lora_pipeline_class=type(fake_services.ic_lora_pipeline),
             a2v_pipeline_class=type(fake_services.a2v_pipeline),
             retake_pipeline_class=type(fake_services.retake_pipeline),
             ic_lora_model_downloader=fake_services.ic_lora_model_downloader,
         )
-        return build_initial_state(test_state.config, default_app_settings.model_copy(deep=True), service_bundle=bundle)
+        return build_initial_state(
+            test_state.config,
+            default_app_settings.model_copy(deep=True),
+            service_bundle=bundle,
+        )
 
     def test_load_settings_clamps_from_disk(self, test_state, default_app_settings):
         test_state.config.settings_file.write_text(
@@ -178,7 +193,9 @@ class TestSettingsPersistence:
         assert loaded.state.app_settings.locked_seed == 0
         assert loaded.state.app_settings.pro_model.steps == 100
 
-    def test_legacy_prompt_enhancer_key_migrates(self, test_state, default_app_settings):
+    def test_legacy_prompt_enhancer_key_migrates(
+        self, test_state, default_app_settings
+    ):
         test_state.config.settings_file.write_text(
             json.dumps({"prompt_enhancer_enabled": False}),
             encoding="utf-8",
@@ -188,10 +205,16 @@ class TestSettingsPersistence:
         assert loaded.state.app_settings.prompt_enhancer_enabled_t2v is False
         assert loaded.state.app_settings.prompt_enhancer_enabled_i2v is False
 
-    def test_user_prefers_api_video_generations_persists(self, client, test_state, default_app_settings):
-        r = client.post("/api/settings", json={"userPrefersLtxApiVideoGenerations": True})
+    def test_user_prefers_api_video_generations_persists(
+        self, client, test_state, default_app_settings
+    ):
+        r = client.post(
+            "/api/settings", json={"userPrefersLtxApiVideoGenerations": True}
+        )
         assert r.status_code == 200
-        assert test_state.state.app_settings.user_prefers_ltx_api_video_generations is True
+        assert (
+            test_state.state.app_settings.user_prefers_ltx_api_video_generations is True
+        )
 
         loaded = self._new_state(test_state, default_app_settings)
         assert loaded.state.app_settings.user_prefers_ltx_api_video_generations is True

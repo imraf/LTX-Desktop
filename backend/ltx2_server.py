@@ -1,4 +1,5 @@
 """FastAPI composition root for the LTX backend server."""
+
 import os
 import sys
 from typing import Any, cast
@@ -32,6 +33,7 @@ from state.app_settings import AppSettings
 # ============================================================
 
 import platform
+
 _env_log_file = os.environ.get("LTX_LOG_FILE")
 if _env_log_file:
     log_file: Path | None = Path(_env_log_file)
@@ -43,7 +45,7 @@ else:
     else:
         log_file = None  # console-only logging
 
-log_formatter = logging.Formatter('%(asctime)s - %(levelname)s - [Backend] %(message)s')
+log_formatter = logging.Formatter("%(asctime)s - %(levelname)s - [Backend] %(message)s")
 
 console_handler = logging.StreamHandler()
 console_handler.setLevel(logging.INFO)
@@ -97,16 +99,40 @@ if use_sage_attention:
                     and dropout_p == 0.0
                     and query.shape[-1] in _SAGE_SUPPORTED_HEADDIMS
                 ):
-                    return cast(torch.Tensor, sageattn(query, key, value, is_causal=is_causal, tensor_layout="HND"))  # type: ignore[reportUnnecessaryCast]
+                    return cast(
+                        torch.Tensor,
+                        sageattn(
+                            query, key, value, is_causal=is_causal, tensor_layout="HND"
+                        ),
+                    )  # type: ignore[reportUnnecessaryCast]
                 else:
-                    return _original_sdpa(query, key, value, attn_mask=attn_mask,
-                                         dropout_p=dropout_p, is_causal=is_causal, scale=scale, **kwargs)
+                    return _original_sdpa(
+                        query,
+                        key,
+                        value,
+                        attn_mask=attn_mask,
+                        dropout_p=dropout_p,
+                        is_causal=is_causal,
+                        scale=scale,
+                        **kwargs,
+                    )
             except Exception:
                 if not _sageattention_runtime_fallback_logged:
-                    logger.warning("SageAttention failed during runtime; falling back to default attention", exc_info=True)
+                    logger.warning(
+                        "SageAttention failed during runtime; falling back to default attention",
+                        exc_info=True,
+                    )
                     _sageattention_runtime_fallback_logged = True
-                return _original_sdpa(query, key, value, attn_mask=attn_mask,
-                                     dropout_p=dropout_p, is_causal=is_causal, scale=scale, **kwargs)
+                return _original_sdpa(
+                    query,
+                    key,
+                    value,
+                    attn_mask=attn_mask,
+                    dropout_p=dropout_p,
+                    is_causal=is_causal,
+                    scale=scale,
+                    **kwargs,
+                )
 
         F.scaled_dot_product_attention = patched_sdpa
         logger.info("SageAttention enabled - attention operations will be faster")
@@ -135,6 +161,7 @@ def _get_device() -> torch.device:
 DEVICE = _get_device()
 DTYPE = torch.bfloat16
 
+
 def _resolve_app_data_dir() -> Path:
     env_path = os.environ.get("LTX_APP_DATA_DIR")
     if not env_path:
@@ -149,11 +176,33 @@ def _resolve_app_data_dir() -> Path:
 
 APP_DATA_DIR = _resolve_app_data_dir()
 
-MODELS_DIR = APP_DATA_DIR / "models"
+
+def _resolve_models_dir() -> Path:
+    model_config_path = Path.home() / ".LTXDesktop" / "model-config.json"
+    if model_config_path.exists():
+        try:
+            import json
+
+            with open(model_config_path) as f:
+                model_config = json.load(f)
+            folder = model_config.get("modelFolder")
+            if folder:
+                p = Path(folder)
+                p.mkdir(parents=True, exist_ok=True)
+                logger.info(f"Using model folder from model-config.json: {p}")
+                return p
+        except Exception as e:
+            logger.warning(
+                f"Failed to read model-config.json: {e}; falling back to default models dir"
+            )
+    return APP_DATA_DIR / "models"
+
+
+MODELS_DIR = _resolve_models_dir()
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
 PROJECT_ROOT = Path(__file__).parent.parent
-OUTPUTS_DIR = Path(__file__).parent / "outputs"
+OUTPUTS_DIR = APP_DATA_DIR / "outputs"
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 
 logger.info(f"Models directory: {MODELS_DIR}")
@@ -172,7 +221,10 @@ DEFAULT_APP_SETTINGS = AppSettings()
 
 from app_factory import DEFAULT_ALLOWED_ORIGINS, create_app
 from state import RuntimeConfig, build_initial_state
-from runtime_config.model_download_specs import DEFAULT_MODEL_DOWNLOAD_SPECS, DEFAULT_REQUIRED_MODEL_TYPES
+from runtime_config.model_download_specs import (
+    DEFAULT_MODEL_DOWNLOAD_SPECS,
+    DEFAULT_REQUIRED_MODEL_TYPES,
+)
 from runtime_config.runtime_policy import decide_force_api_generations
 from state.app_state_types import ModelFileType
 from server_utils.model_layout_migration import migrate_legacy_models_layout
@@ -249,7 +301,14 @@ def precache_model_files(model_dir: Path) -> int:
         return 0
     total_bytes = 0
     for f in model_dir.rglob("*"):
-        if f.is_file() and f.suffix in (".safetensors", ".bin", ".pt", ".pth", ".onnx", ".model"):
+        if f.is_file() and f.suffix in (
+            ".safetensors",
+            ".bin",
+            ".pt",
+            ".pth",
+            ".onnx",
+            ".model",
+        ):
             try:
                 size = f.stat().st_size
                 with open(f, "rb") as fh:

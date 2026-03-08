@@ -141,6 +141,9 @@ export function useGeneration(): UseGenerationReturn {
         cameraMotion: settings.cameraMotion,
         aspectRatio: settings.aspectRatio || '16:9',
       }
+      if (settings.numSteps !== undefined) {
+        body.numSteps = settings.numSteps
+      }
       if (imagePath) {
         body.imagePath = imagePath
       }

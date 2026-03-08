@@ -15,6 +15,7 @@ export interface GenerationSettings {
   audio: boolean
   cameraMotion: string
   aspectRatio?: string
+  numSteps?: number  // undefined = fast/distilled (8 fixed steps), a number = standard pipeline
   // Image-specific settings
   imageResolution: string
   imageAspectRatio: string
@@ -109,14 +110,32 @@ export function SettingsPanel({
     <div className="space-y-4">
       {/* Model Selection */}
       {!forceApiGenerations ? (
-        <Select
-          label="Model"
-          value={settings.model}
-          onChange={(e) => handleChange('model', e.target.value)}
-          disabled={disabled}
-        >
-          <option value="fast">LTX 2.3 Fast</option>
-        </Select>
+        <>
+          <Select
+            label="Model"
+            value={settings.model}
+            onChange={(e) => handleChange('model', e.target.value)}
+            disabled={disabled}
+          >
+            <option value="fast">LTX 2.3 Fast</option>
+          </Select>
+          {!hasAudio && (
+            <Select
+              label="Quality"
+              value={settings.numSteps === undefined ? 'fast' : String(settings.numSteps)}
+              onChange={(e) => {
+                const v = e.target.value
+                handleChange('numSteps', v === 'fast' ? (undefined as unknown as number) : parseInt(v))
+              }}
+              disabled={disabled}
+            >
+              <option value="fast">Fast (distilled, ~8 steps)</option>
+              <option value="20">Balanced (~20 steps)</option>
+              <option value="30">Quality (~30 steps)</option>
+              <option value="50">Maximum (~50 steps)</option>
+            </Select>
+          )}
+        </>
       ) : (
         <Select
           label="Model"

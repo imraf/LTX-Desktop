@@ -83,6 +83,22 @@ mac:
   category: public.app-category.video
   artifactName: ${productName}-${arch}.${ext}
 
+linux:
+  extraResources:
+    - from: python-embed
+      to: python
+      filter:
+        - "**/*"
+        - "!__pycache__/**"
+        - "!*.pyc"
+  target:
+    - target: AppImage
+      arch:
+        - x64
+  icon: resources/icon.png
+  category: Video
+  artifactName: ${productName}-${arch}.${ext}
+
 dmg:
   contents:
     - x: 130

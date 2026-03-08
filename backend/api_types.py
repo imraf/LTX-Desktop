@@ -254,6 +254,7 @@ class GenerateVideoRequest(BaseModel):
     imagePath: str | None = None
     audioPath: str | None = None
     aspectRatio: Literal["16:9", "9:16"] = "16:9"
+    numSteps: int | None = None  # local generation only; None = use pipeline default
 
 
 class GenerateImageRequest(BaseModel):
