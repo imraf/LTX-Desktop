@@ -110,5 +110,5 @@ dmg:
 
 publish:
   provider: github
-  owner: Lightricks
-  repo: ltx-desktop
+  owner: imraf
+  repo: LXT-Desktop
