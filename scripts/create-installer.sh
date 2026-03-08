@@ -67,7 +67,9 @@ if [ ! -d "dist" ] || [ ! -d "dist-electron" ]; then
   exit 1
 fi
 
-if [ ! -d "python-embed" ]; then
+# On Linux, python-embed is distributed separately (downloaded at first launch).
+# On macOS and Windows, it must be present to be bundled into the installer.
+if [ "$PLATFORM" != "linux" ] && [ ! -d "python-embed" ]; then
   echo "ERROR: Python environment not found. Run local-build.sh or prepare-python.sh first."
   exit 1
 fi

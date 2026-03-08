@@ -226,7 +226,7 @@ export async function startPythonBackend(): Promise<void> {
         LTX_LOG_FILE: getCurrentLogFilename(),
         LTX_APP_DATA_DIR: getAppDataDir(),
         PYTORCH_ENABLE_MPS_FALLBACK: '1',
-        // Set PYTHONHOME for bundled Python on macOS so it finds its stdlib
+        // Set PYTHONHOME for bundled Python on macOS/Linux so it finds its stdlib
         ...(!isDev && process.platform !== 'win32' ? {
           PYTHONHOME: getPythonDir(),
         } : {}),

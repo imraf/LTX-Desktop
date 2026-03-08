@@ -64,9 +64,14 @@ function getInstalledHashPath(): string {
   return path.join(app.getPath('userData'), 'python', 'deps-hash.txt')
 }
 
+/** Platforms that download python-embed at first launch instead of bundling it. */
+function isDownloadPlatform(): boolean {
+  return process.platform === 'win32' || process.platform === 'linux'
+}
+
 /** Directory where python-embed lives at runtime. */
 export function getPythonDir(): string {
-  if (process.platform === 'win32') {
+  if (isDownloadPlatform()) {
     if (isDev) {
       return path.join(process.cwd(), 'python-embed')
     }
@@ -81,7 +86,7 @@ export function getPythonDir(): string {
  * Also promotes a staged python-next/ directory if it matches the expected hash.
  */
 export function isPythonReady(): { ready: boolean } {
-  if (process.platform !== 'win32') {
+  if (!isDownloadPlatform()) {
     return { ready: true }
   }
 
@@ -112,7 +117,9 @@ export function isPythonReady(): { ready: boolean } {
   const installedHash = readHash(getInstalledHashPath())
 
   if (!bundledHash) {
-    const pythonExe = path.join(getPythonDir(), 'python.exe')
+    const pythonExe = process.platform === 'win32'
+      ? path.join(getPythonDir(), 'python.exe')
+      : path.join(getPythonDir(), 'bin', 'python3')
     return { ready: fs.existsSync(pythonExe) }
   }
 
@@ -128,12 +135,12 @@ export async function preDownloadPythonForUpdate(
   newVersion: string,
   onProgress?: (progress: PythonSetupProgress) => void
 ): Promise<boolean> {
-  if (process.platform !== 'win32') {
+  if (!isDownloadPlatform()) {
     return false
   }
 
   const baseUrl = (isDev && process.env.LTX_PYTHON_URL?.replace(/^["']+|["']+$/g, ''))
-    || `https://github.com/Lightricks/ltx-desktop/releases/download/v${newVersion}`
+    || `https://github.com/imraf/LTX-Desktop/releases/download/v${newVersion}`
 
   // Fetch the new version's deps hash
   let newHash: string | null = null
@@ -190,7 +197,7 @@ export async function preDownloadPythonForUpdate(
     try {
       await acquireArchive(baseUrl, archivePath, cleanupFiles, progressCb)
     } catch (primaryErr) {
-      const fallbackUrl = newHash ? `${FALLBACK_CDN_BASE}/python-embed-win32/${newHash}/python-embed-win32.tar.gz` : null
+      const fallbackUrl = newHash ? `${FALLBACK_CDN_BASE}/${getArchiveBaseName()}/${newHash}/${getArchiveBaseName()}.tar.gz` : null
       if (!fallbackUrl || isLocalPath(baseUrl)) {
         throw primaryErr
       }
@@ -242,6 +249,11 @@ function readHash(filePath: string): string | null {
 
 const FALLBACK_CDN_BASE = 'https://storage.googleapis.com/ltx-desktop-artifacts'
 
+/** Platform-specific archive base name (without extension or part suffix). */
+function getArchiveBaseName(): string {
+  return process.platform === 'linux' ? 'python-embed-linux' : 'python-embed-win32'
+}
+
 function getArchiveBase(): string {
   // LTX_PYTHON_URL is a dev-only override for testing with local archives.
   // Disabled in production to prevent code injection into a signed app.
@@ -249,13 +261,14 @@ function getArchiveBase(): string {
     return process.env.LTX_PYTHON_URL.replace(/^["']+|["']+$/g, '')
   }
   const version = app.getVersion()
-  return `https://github.com/Lightricks/ltx-desktop/releases/download/v${version}`
+  return `https://github.com/imraf/LTX-Desktop/releases/download/v${version}`
 }
 
 function getFallbackArchiveUrl(): string | null {
   const hash = readHash(getBundledHashPath())
   if (!hash) return null
-  return `${FALLBACK_CDN_BASE}/python-embed-win32/${hash}/python-embed-win32.tar.gz`
+  const name = getArchiveBaseName()
+  return `${FALLBACK_CDN_BASE}/${name}/${hash}/${name}.tar.gz`
 }
 
 function isLocalPath(source: string): boolean {
@@ -312,9 +325,10 @@ async function acquireArchive(
 export async function downloadPythonEmbed(
   onProgress: (progress: PythonSetupProgress) => void
 ): Promise<void> {
+  const archiveName = getArchiveBaseName()
   const destDir = path.join(app.getPath('userData'), 'python')
   const tempDir = path.join(app.getPath('userData'), 'python-tmp')
-  const archivePath = path.join(app.getPath('userData'), 'python-embed-win32.tar.gz')
+  const archivePath = path.join(app.getPath('userData'), `${archiveName}.tar.gz`)
 
   try {
     if (fs.existsSync(tempDir)) {
@@ -395,7 +409,8 @@ async function acquirePartsLocal(
   cleanupFiles: string[],
   onProgress: (progress: PythonSetupProgress) => void
 ): Promise<void> {
-  const manifestPath = path.join(dirPath, 'python-embed-win32.manifest.json')
+  const manifestName = `${getArchiveBaseName()}.manifest.json`
+  const manifestPath = path.join(dirPath, manifestName)
   const manifest: ArchiveManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'))
 
   const partPaths: string[] = []
@@ -423,8 +438,9 @@ async function acquirePartsRemote(
   onProgress: (progress: PythonSetupProgress) => void
 ): Promise<void> {
   // Fetch manifest
-  const manifestUrl = `${baseUrl}/python-embed-win32.manifest.json`
-  const manifestDest = path.join(app.getPath('userData'), 'python-embed-win32.manifest.json')
+  const manifestName = `${getArchiveBaseName()}.manifest.json`
+  const manifestUrl = `${baseUrl}/${manifestName}`
+  const manifestDest = path.join(app.getPath('userData'), manifestName)
   cleanupFiles.push(manifestDest)
   await downloadFileRaw(manifestUrl, manifestDest)
   const manifest: ArchiveManifest = JSON.parse(fs.readFileSync(manifestDest, 'utf-8'))
@@ -516,8 +532,8 @@ function copyFileWithProgress(
     const readStream = fs.createReadStream(source)
     const writeStream = fs.createWriteStream(dest)
 
-    readStream.on('data', (chunk: Buffer) => {
-      copiedBytes += chunk.length
+    readStream.on('data', (chunk: Buffer | string) => {
+      copiedBytes += (chunk as Buffer).length
       const totalDone = globalOffset + copiedBytes
       onProgress({
         status: 'downloading',
