@@ -111,4 +111,4 @@ dmg:
 publish:
   provider: github
   owner: imraf
-  repo: LXT-Desktop
+  repo: LTX-Desktop
